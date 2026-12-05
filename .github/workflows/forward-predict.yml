@@ -1,0 +1,43 @@
+name: forward-predict
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write   # the change analysis is posted on the pull request (one comment, updated on each push)
+
+concurrency:
+  group: forward-predict-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Stage 1: the check most pipelines already have. It knows nothing about the network.
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read   # lint only reads: no secrets, and no token that can write
+    steps:
+      - name: Check out the base branch (code comes from here)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Take only the candidate from the pull request
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "$HEAD_SHA"
+          git show "$HEAD_SHA:candidate/r4-bgp.eos" > candidate/r4-bgp.eos
+
+      - name: Set up Python
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+
+      - name: Install the workshop tools
+        run: uv sync --frozen --no-dev
+
+      - name: Lint the change (valid, and in scope)
+        run: uv run --frozen workshop lint
