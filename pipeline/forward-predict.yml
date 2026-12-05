@@ -1,9 +1,14 @@
-# The change gate: Forward predicts the proposed candidate against this lab's baseline and judges it
-# against requirements/candidate.yml. With a ruleset on main that requires "forward/predict", a PR merges only when it passes.
+# The finished pipeline: what exercise 2 builds, piece by piece, in .github/workflows/forward-predict.yml.
+# Stuck, or behind? Copy it into place:  mkdir -p .github/workflows && cp pipeline/forward-predict.yml .github/workflows/
 #
-# Trust boundary: code and requirements come from the BASE branch; only candidate/r4-bgp.eos comes
-# from the pull request, and a PR that changes anything else fails. Pull requests from forks never
-# run here (they would not have this lab's Forward key anyway).
+# Two stages run on every pull request:
+#   lint             the change parses and stays in scope. No Forward, no secrets. Most pipelines stop here.
+#   forward/predict  Forward predicts the change against this lab's baseline and judges it against requirements/candidate.yml.
+# With a ruleset on main that requires both, a pull request merges only when they pass.
+#
+# Trust boundary: code and requirements come from the BASE branch; only candidate/r4-bgp.eos comes from the pull
+# request, and a pull request that changes anything else fails. Pull requests from other people's forks never run
+# forward/predict (they would not have this lab's Forward key anyway).
 name: forward-predict
 
 on:
@@ -19,6 +24,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Stage 1: the check most pipelines already have. It knows nothing about the network.
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read   # lint only reads: no secrets, and no token that can write
+    steps:
+      - name: Check out the base branch (code comes from here)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Take only the candidate from the pull request
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "$HEAD_SHA"
+          git show "$HEAD_SHA:candidate/r4-bgp.eos" > candidate/r4-bgp.eos
+
+      - name: Set up Python
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+
+      - name: Install the workshop tools
+        run: uv sync --frozen --no-dev
+
+      - name: Lint the change (valid, and in scope)
+        run: uv run --frozen workshop lint
+
+  # Stage 2: the test stage this workshop is about. What will the network do with this change?
   predict:
     name: forward/predict
     if: github.event.pull_request.head.repo.full_name == github.repository
@@ -28,6 +63,8 @@ jobs:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
+      FORWARD_LAB: ${{ secrets.FORWARD_LAB }}   # your lab's .env from workshop connect, as one Actions secret
+      WORKSHOP_STATE_DIR: ${{ runner.temp }}/workshop-state
     steps:
       - name: Check out the base branch (code and requirements come from here)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,8 +75,7 @@ jobs:
       - name: Take only the candidate from the pull request
         run: |
           git fetch --no-tags origin "$HEAD_SHA"
-          # Three dots: what this pull request changed since it branched (the merge base), not whatever has reached main since. Otherwise a
-          # template update on main would make every open pull request look as if it changed those files.
+          # Three dots: what this pull request changed since it branched (the merge base), not whatever has reached main since.
           outside=$(git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -v '^candidate/' || true)
           if [ -n "$outside" ]; then
             echo "::error::This pull request changes files outside candidate/: $(echo $outside)"
@@ -54,38 +90,15 @@ jobs:
       - name: Install the workshop tools
         run: uv sync --frozen --no-dev
 
-      # The same three steps you can run one at a time in your Codespace. A step that stops writes the evidence saying why.
+      # The same three steps you run one at a time in your Codespace. A step that stops writes the evidence saying why.
       - name: "1. Change set: check the baseline, put the candidate's lines in a Forward change set"
-        env:
-          FORWARD_URL: ${{ secrets.FORWARD_URL }}
-          FORWARD_USERNAME: ${{ secrets.FORWARD_USERNAME }}
-          FORWARD_PASSWORD: ${{ secrets.FORWARD_PASSWORD }}
-          FORWARD_NETWORK_ID: ${{ secrets.FORWARD_NETWORK_ID }}
-          WORKSHOP_LAB_ID: ${{ secrets.WORKSHOP_LAB_ID }}
-          FORWARD_LAB: ${{ secrets.FORWARD_LAB }}  # or all of them in one secret: the .env from workshop connect
-          WORKSHOP_STATE_DIR: ${{ runner.temp }}/workshop-state
         run: uv run --frozen workshop predict changeset --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --out evidence
 
       - name: "2. Predict: Forward builds the network that would result"
-        env:
-          FORWARD_URL: ${{ secrets.FORWARD_URL }}
-          FORWARD_USERNAME: ${{ secrets.FORWARD_USERNAME }}
-          FORWARD_PASSWORD: ${{ secrets.FORWARD_PASSWORD }}
-          FORWARD_NETWORK_ID: ${{ secrets.FORWARD_NETWORK_ID }}
-          WORKSHOP_LAB_ID: ${{ secrets.WORKSHOP_LAB_ID }}
-          FORWARD_LAB: ${{ secrets.FORWARD_LAB }}  # or all of them in one secret: the .env from workshop connect
-          WORKSHOP_STATE_DIR: ${{ runner.temp }}/workshop-state
         run: uv run --frozen workshop predict run --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --out evidence
 
       - name: "3. Check: the requirements on the predicted network, and the evidence"
         env:
-          FORWARD_URL: ${{ secrets.FORWARD_URL }}
-          FORWARD_USERNAME: ${{ secrets.FORWARD_USERNAME }}
-          FORWARD_PASSWORD: ${{ secrets.FORWARD_PASSWORD }}
-          FORWARD_NETWORK_ID: ${{ secrets.FORWARD_NETWORK_ID }}
-          WORKSHOP_LAB_ID: ${{ secrets.WORKSHOP_LAB_ID }}
-          FORWARD_LAB: ${{ secrets.FORWARD_LAB }}  # or all of them in one secret: the .env from workshop connect
-          WORKSHOP_STATE_DIR: ${{ runner.temp }}/workshop-state
           GITHUB_TOKEN: ${{ github.token }}
         run: uv run --frozen workshop predict check --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --out evidence
 
@@ -98,7 +111,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Forward AI's review of the prediction: advisory, in its own job so it can never change or delay the
+  # Optional: Forward AI's review of the prediction. Advisory, in its own job so it can never change or delay the
   # forward/predict result above. It only reads the evidence and asks Forward to summarise and explain.
   advice:
     name: forward/advice
@@ -107,6 +120,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     continue-on-error: true
+    env:
+      FORWARD_LAB: ${{ secrets.FORWARD_LAB }}
+      WORKSHOP_STATE_DIR: ${{ runner.temp }}/workshop-state
     steps:
       - name: Check out the base branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,14 +142,6 @@ jobs:
         run: uv sync --frozen --no-dev
 
       - name: Ask Forward AI to review the prediction
-        env:
-          FORWARD_URL: ${{ secrets.FORWARD_URL }}
-          FORWARD_USERNAME: ${{ secrets.FORWARD_USERNAME }}
-          FORWARD_PASSWORD: ${{ secrets.FORWARD_PASSWORD }}
-          FORWARD_NETWORK_ID: ${{ secrets.FORWARD_NETWORK_ID }}
-          WORKSHOP_LAB_ID: ${{ secrets.WORKSHOP_LAB_ID }}
-          FORWARD_LAB: ${{ secrets.FORWARD_LAB }}  # or all of them in one secret: the .env from workshop connect
-          WORKSHOP_STATE_DIR: ${{ runner.temp }}/workshop-state
         run: uv run --frozen workshop explain --evidence evidence/evidence.json --chat-timeout 240
 
       - name: Keep the advice

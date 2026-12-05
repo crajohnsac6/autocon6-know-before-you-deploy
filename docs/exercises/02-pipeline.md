@@ -1,92 +1,196 @@
-# 2 · Your first change through the pipeline
+# 2 · Build the pipeline
 
-*About 40 minutes. Goal: see how a change travels from Git to Forward Predict and back to the pull request, and be
-able to explain every line of the result.*
+**Goal:** a pipeline on your fork that tests every pull request, and your first change through it. *About 50 minutes.*
 
-**Framework map.** Your candidate file is **Intent**. Opening the pull request is the event the **Orchestrator** reacts to, and the forward/predict check is **Observability** judging a network that doesn't exist yet. Nothing here touches a router. See [the framework map](framework.md).
+**Why this matters.** Most teams already review changes in pull requests, and many have a lint stage. You'll build both,
+then add the stage this workshop is about: one that asks what the network will do with the change. You write the
+pipeline yourself, so you'll know exactly what it does and what it doesn't.
 
-**Why this matters.** Most teams already review changes in pull requests. This puts a test inside the review. The code and the requirements come from `main`, not from your pull request, because a test the author can edit isn't a gate.
+## Part 1 · First, the way it often goes (10 min, skip if you're behind)
 
-## Core
+Send a change the way many still go out: straight to the router, with nobody checking first.
 
-### First, the way it's often done: deploy without Predict (10 min, don't do this at work)
-
-Before the pipeline, send a change the way many still go out: straight to the router, with nobody asking first. Then
-let Forward tell you what happened. You'll undo it at the end.
-
-0. **Ask your own question.** Lab 1 used Forward's ready-made queries. This one is ours, in Git:
-   `cat nqe/stale_bgp_advertisements.nqe`, then `workshop nqe nqe/stale_bgp_advertisements.nqe`. It looks at r4's BGP
-   `network` statements and r4's routes, and lists the statements with no route behind them: `10.20.30.0/24` and
-   `10.20.40.0/24`. They advertise nothing and look exactly like the live `10.20.20.0/24` line. **That's the change
-   request** (CHG-AC6-0001): retire them. It runs through every exercise.
-
-   **Then turn your path searches into intent checks.** In lab 1 you asked Forward path questions one at a time
-   (`workshop path`, `workshop path --port 2222`). Write them down once, and Forward answers them on every snapshot by
-   itself. *Page:* the **Deploy** stage, **Turn my path searches into intent checks**. *Terminal:* `workshop intent`.
-   You'll see each path search, the check it becomes (*Existential*: 8080 gets through, through r2; *Isolation*: 2222
-   stays blocked) and Forward's verdict on your baseline: PASS. These are what will judge your next change.
-1. **The change.** *I'm Too Young to Die:* the **Propose** stage, tick **all three** prefixes, **Write
-   candidate/r4-bgp.eos**. *Hold My Beer:* add the three lines yourself:
+1. **The question that starts it.** `workshop nqe nqe/stale_bgp_advertisements.nqe` lists r4's BGP `network` statements
+   with no route behind them: `10.20.30.0/24` and `10.20.40.0/24`. They advertise nothing. **The change request**
+   (`intent.md`) is to retire them, and it runs through every exercise from here.
+2. **The change.** Add three lines under `address-family ipv4` in `candidate/r4-bgp.eos` (or tick all three prefixes on
+   the Your lab page's **Propose** stage). Don't commit it:
    ```
          no network 10.20.20.0/24
          no network 10.20.30.0/24
          no network 10.20.40.0/24
    ```
-   Don't commit it. It looks finished: all three statements, valid EOS.
-2. **Deploy it, no questions asked.** *Page:* the **Deploy** stage, type the candidate's hash (the Propose stage shows
-   it), **Deploy without Predict**. *Terminal:* `workshop deploy apply --without-predict --confirm HASH`. It says
-   **PREDICT OVERRIDDEN** and opens a **change ticket**: a GitHub issue in your repository (**Issues** tab).
-   Then **4. Read back** (or `workshop deploy readback`).
-3. **Find out.** The five verify steps (Verify stage, or `workshop verify probe`, `collect`, `upload`, `wait`,
-   `compare`). The probe already says 8080 is blocked; compare says **FAIL**: APP-EXISTING, ROUTE-SERVICE and
-   PATH-SERVICE. Open the change ticket: Forward's verdict is there, with its intent checks before and after and the
-   sites that lost the Service. All true. All after the customers noticed.
-4. **Back it out.** **Revert: plan** (or `workshop revert plan`), type the hash it prints, **Revert: apply**
-   (`workshop revert apply --confirm HASH`), the four baseline steps, then **Revert: compare**: **MATCH**, and the
-   backout lands in the same ticket.
-5. **Empty the candidate** for what comes next: the Propose stage with nothing ticked, **Write candidate/r4-bgp.eos**
-   (or `git restore candidate/r4-bgp.eos`).
+3. **Deploy it, no questions asked:** `workshop deploy apply --without-predict --confirm HASH` (the hash is on the
+   Propose stage, or in the refusal if you guess). It says **PREDICT OVERRIDDEN** and opens a change ticket, an issue on
+   your fork (if your fork has Issues turned on: **Settings → General → Features**). Then `workshop deploy readback`.
+4. **Find out:** `workshop probe`. 8080 is blocked: the service is down. Then the five verify steps
+   (`workshop verify probe`, `collect`, `upload`, `wait`, `compare`) say **FAIL** and post Forward's verdict to the ticket.
+   All true, and all after the users noticed.
+5. **Back it out:** `workshop revert plan`, then `workshop revert apply --confirm HASH` with the hash it prints, then the
+   four baseline steps. Empty the candidate: `git restore candidate/r4-bgp.eos`.
 
-**What you just learned:** every answer Forward gave was true and useful, and every one came too late. The rest of
-the morning asks the same questions *before* the change: Predict.
+Every answer Forward gave was right, and every one came too late. The rest of the workshop asks the same questions
+*before* the change.
 
-**Behind?** Skip this part: the pipeline below is the core.
+## Part 2 · Build the pipeline (25 min)
 
-### Make a small change (10 min)
+The pipeline is one GitHub Actions file, `.github/workflows/forward-predict.yml`. It doesn't exist yet: you write it.
+`pipeline/forward-predict.yml` is the finished version, if you want to compare.
 
-Start small: retire **one** stale advertisement.
+1. **Turn on Actions.** GitHub keeps a fork's workflows off. On your fork on github.com: **Actions** tab → **I
+   understand my workflows, go ahead and enable them**.
 
-> **In the editor (recommended).** The branch name sits at the bottom-left of the window (the status bar). The
-> **Source Control** panel (the branching icon on the left, or Ctrl+Shift+G) commits and pushes. The **GitHub Pull
-> Requests** panel (the GitHub icon on the left) creates pull requests and shows their checks.
+2. **Give the pipeline your lab's key.** If `workshop connect` said it saved the `FORWARD_LAB` secret, skip this.
+   Otherwise: **Settings → Secrets and variables → Actions → New repository secret**, name `FORWARD_LAB`, and paste the
+   whole of `.env` (open it in the editor, select all, copy). The pipeline reads its Forward settings from there.
 
-This is the first Git in the workshop, so each step says what it's for.
+3. **Stage 1: lint.** In the Explorer, create `.github/workflows/forward-predict.yml` and paste this in:
+   ```yaml
+   name: forward-predict
 
-1. **New branch:** click the branch name (`main`) at the bottom-left → **Create new branch…** → type `retire-one` →
-   Enter. *A branch is your own line of work. `main` stays as it is until a change is approved.*
-2. **Edit:** open `candidate/r4-bgp.eos` in the Explorer. It already ends with `router bgp 65004` and
-   `   address-family ipv4`. Under `address-family ipv4`, add one line:
+   on:
+     pull_request:
+       types: [opened, synchronize, reopened]
+
+   permissions:
+     contents: read
+     pull-requests: write   # the change analysis is posted on the pull request (one comment, updated on each push)
+
+   concurrency:
+     group: forward-predict-${{ github.event.pull_request.number }}
+     cancel-in-progress: true
+
+   jobs:
+     # Stage 1: the check most pipelines already have. It knows nothing about the network.
+     lint:
+       name: lint
+       runs-on: ubuntu-latest
+       timeout-minutes: 5
+       permissions:
+         contents: read   # lint only reads: no secrets, and no token that can write
+       steps:
+         - name: Check out the base branch (code comes from here)
+           uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+           with:
+             ref: ${{ github.event.pull_request.base.sha }}
+
+         - name: Take only the candidate from the pull request
+           env:
+             HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+           run: |
+             git fetch --no-tags origin "$HEAD_SHA"
+             git show "$HEAD_SHA:candidate/r4-bgp.eos" > candidate/r4-bgp.eos
+
+         - name: Set up Python
+           uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+
+         - name: Install the workshop tools
+           run: uv sync --frozen --no-dev
+
+         - name: Lint the change (valid, and in scope)
+           run: uv run --frozen workshop lint
+   ```
+   What it says:
+   - `on: pull_request`: run on every pull request, and on every push to one.
+   - It checks out **`main`** and takes only `candidate/r4-bgp.eos` from the pull request. The code that does the
+     checking always comes from `main`. More on why in step 5.
+   - `workshop lint`: the file parses, and every line is a `no network` for r4. That's what most pipelines check.
+
+4. **Commit it to `main`.** In **Source Control**: message `Add the pipeline: lint`, **Commit**, then **Sync Changes**.
+   Yes, straight to `main`: nothing protects it yet. Step 7 fixes that.
+
+5. **Stage 2: Forward Predict.** Paste this at the end of the same file, under the lint job:
+   ```yaml
+     # Stage 2: the test stage this workshop is about. What will the network do with this change?
+     predict:
+       name: forward/predict
+       if: github.event.pull_request.head.repo.full_name == github.repository
+       runs-on: ubuntu-latest
+       timeout-minutes: 15
+       env:
+         BASE_SHA: ${{ github.event.pull_request.base.sha }}
+         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+         PR_NUMBER: ${{ github.event.pull_request.number }}
+         FORWARD_LAB: ${{ secrets.FORWARD_LAB }}   # your lab's .env from workshop connect, as one Actions secret
+         WORKSHOP_STATE_DIR: ${{ runner.temp }}/workshop-state
+       steps:
+         - name: Check out the base branch (code and requirements come from here)
+           uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+           with:
+             ref: ${{ github.event.pull_request.base.sha }}
+             fetch-depth: 0
+
+         - name: Take only the candidate from the pull request
+           run: |
+             git fetch --no-tags origin "$HEAD_SHA"
+             # Three dots: what this pull request changed since it branched (the merge base), not whatever has reached main since.
+             outside=$(git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -v '^candidate/' || true)
+             if [ -n "$outside" ]; then
+               echo "::error::This pull request changes files outside candidate/: $(echo $outside)"
+               { echo "## Forward Predict: ⚠️ ERROR"; echo; echo "Only files under \`candidate/\` may change in a pull request. Also changed:"; echo; echo "$outside" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+               exit 2
+             fi
+             git show "$HEAD_SHA:candidate/r4-bgp.eos" > candidate/r4-bgp.eos
+
+         - name: Set up Python
+           uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+
+         - name: Install the workshop tools
+           run: uv sync --frozen --no-dev
+
+         # The same three steps you run one at a time in your Codespace. A step that stops writes the evidence saying why.
+         - name: "1. Change set: check the baseline, put the candidate's lines in a Forward change set"
+           run: uv run --frozen workshop predict changeset --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --out evidence
+
+         - name: "2. Predict: Forward builds the network that would result"
+           run: uv run --frozen workshop predict run --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --out evidence
+
+         - name: "3. Check: the requirements on the predicted network, and the evidence"
+           env:
+             GITHUB_TOKEN: ${{ github.token }}
+           run: uv run --frozen workshop predict check --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --out evidence
+
+         - name: Keep the evidence (workshop deploy reads it)
+           if: always()
+           uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+           with:
+             name: forward-predict-evidence
+             path: evidence/
+             if-no-files-found: ignore
+             retention-days: 14
+   ```
+   What it adds:
+   - **The trust boundary.** The job runs `main`'s code against `main`'s requirements, and fails any pull request that
+     changes a file outside `candidate/`. If the test came from the pull request, a change could delete the test that
+     would catch it.
+   - **The three predict steps**, each its own job step: a change set in Forward holding the candidate's lines; Predict
+     builds the network that would result; the requirements are checked on that network. They're the same three
+     commands you can run in the Codespace (Part 4).
+   - **The evidence** (`evidence/evidence.json`) is kept with the run. Deploy refuses to send anything without it.
+   - `FORWARD_LAB` is your secret from step 2. Only this job sees it: lint never gets a secret.
+
+   Commit (`Add the pipeline: Forward Predict`) and **Sync Changes**.
+
+6. **Check it.** `diff .github/workflows/forward-predict.yml pipeline/forward-predict.yml` should show only the
+   finished file's opening comments, blank lines, and its optional third job, `forward/advice` (Forward AI's review; copy it in too
+   if you like). Stuck? `cp pipeline/forward-predict.yml .github/workflows/`, then commit and sync.
+
+7. **Make it a gate.** On github.com: **Settings → Rules → Rulesets → New ruleset → New branch ruleset**. Name it
+   `main`, set **Enforcement status** to **Active**, **Add target → Include default branch**, then tick **Require a
+   pull request before merging** and **Require status checks to pass**, adding `lint` and `forward/predict`. **Create**.
+   Now nothing reaches `main` without both passing, including you.
+
+## Part 3 · Your first change through it (15 min)
+
+Retire **one** stale advertisement.
+
+1. **New branch:** click `main` at the bottom-left of the window → **Create new branch…** → `retire-one`.
+2. **Edit** `candidate/r4-bgp.eos`: one line under `address-family ipv4`, then save:
    ```
          no network 10.20.30.0/24
    ```
-   Save with Ctrl+S. The end of the file now reads:
-   ```
-   router bgp 65004
-      address-family ipv4
-         no network 10.20.30.0/24
-   ```
-3. **Commit:** in **Source Control**, type the message `Retire 10.20.30.0/24 on r4`, then press **Commit**. (If it
-   asks to stage changes, answer **Yes**. A long message wraps and moves the Commit button down a line.)
-   *A commit is a saved, named version of your change, on your branch.*
-4. **Publish (push):** press **Publish Branch**. *Pushing copies your branch to GitHub, where the pipeline can see it.*
-   A notification may also ask whether VS Code should periodically run `git fetch`: either answer is fine.
-5. **Pull request:** in **GitHub Pull Requests**, press **Create Pull Request** (or the notification that offers it),
-   check that it goes from `retire-one` into `main`, and press **Create** (at the bottom of that form; on a small screen, Ctrl+Enter in the title box does the same). *A pull request asks for your branch to be
-   merged into `main`. It's where the review happens, and where the forward/predict check runs.*
-
-> **From the lab page.** On the **Predict** step, **Open pull request** does steps 1 and 3 to 5 for you (edit the file
-> first): from `main` it commits only `candidate/r4-bgp.eos` on a new branch (never `main`), pushes it and opens the pull request. Its branch is named
-> `change-<hash>` rather than `retire-one`. Branch names don't matter; reviewing and merging still happen on GitHub.
+3. **Commit** in Source Control (`Retire 10.20.30.0/24 on r4`), then **Publish Branch**.
+4. **Pull request:** in the **GitHub Pull Requests** panel, **Create Pull Request** from `retire-one` into `main`.
 
 <details><summary>Or in the terminal</summary>
 
@@ -98,84 +202,44 @@ gh pr create --fill
 ```
 </details>
 
-### Follow it through the pipeline (10 min)
+Open the pull request on github.com and watch the checks (a minute or two; if none start, check step 1):
 
-The **forward/predict** check starts on your PR (no check at all? Turn on your fork's Actions: [README](../../README.md#running-it-yourself), step 5). It takes about a minute. While it runs, open
-`.github/workflows/forward-predict.yml` (at the top of your repository) and find the three steps named **1.**, **2.**
-and **3.**:
+- **lint: PASS.** The file is fine.
+- **forward/predict: FAIL.** Click **Details** → **Summary**. `STALE-CLEARED` fails and every behavior test
+  (`APP-EXISTING`, `MGMT-DENY`, `ROUTE-SERVICE`, `PATH-SERVICE`) passes. One stale advertisement is still there, so the
+  change request isn't done. A red check here means "not done", not "broken". The gate doesn't care which: only PASS
+  merges.
 
-1. **Change set:** check the baseline, then put the candidate's lines in a Forward change set.
-2. **Predict:** Forward builds the network that would result.
-3. **Check:** the requirements on the predicted network, and the evidence.
+Leave this pull request open.
 
-Those are `workshop predict changeset`, `run` and `check`, the same three you'll run yourself in a minute. Look above
-them too: the job checks out `main` and takes **only** `candidate/r4-bgp.eos` from your PR (a PR that changes any
-other file ends in ERROR). Code and requirements come from `main`, so a PR can't weaken its own test.
+## Part 4 · Predict it yourself (10 min, optional)
 
-### Read the result (10 min)
-
-Where to find it:
-- **In VS Code:** the **GitHub Pull Requests** panel shows the PR and whether its checks passed or failed.
-- **On github.com** (for the full summary): open the PR, scroll to the checks, click **Details** next to
-  **forward/predict**, then **Summary**.
-
-**What you should see: a red check.** In the summary, `STALE-CLEARED` is **FAIL** and every behavioral test
-(`APP-EXISTING`, `MGMT-DENY`, `ROUTE-SERVICE`, `PATH-SERVICE`) is **PASS**.
-
-Red is expected here. One stale advertisement is still there, so the change request isn't finished yet. A FAIL here
-means "not done", not "broken", and the gate doesn't care which: only PASS gets through. Leave this PR open; you'll
-come back to it.
-
-### Predict it yourself, one step at a time (10 min)
-
-The check is three steps in a CI job. Run the same three here, on your branch, and read what each one leaves behind.
-They give the same answer as the check. They also write `evidence/evidence.json` in your Codespace, which later
-commands (`workshop data diff`, `workshop path --compare predicted`) read.
+The check is three steps. Run the same three here, on your branch:
 ```
-workshop predict changeset
+workshop predict changeset   # a Forward change set on your baseline, holding r4's lines
+workshop predict run         # Forward builds the predicted network
+workshop predict check       # the requirements on it; writes evidence/evidence.json
 ```
-Checks your baseline (this lab's, unchanged, still passing its requirements), then creates a **change set** in Forward on
-that baseline holding r4's lines from `candidate/r4-bgp.eos`. The evidence: the change set's id. Nothing is predicted yet.
-```
-workshop predict run
-```
-Forward applies the change set to its model and builds the network that *would* result, as a new **predicted snapshot**.
-The evidence: its id, and what the change does to the routing tables. Nothing is judged yet.
-```
-workshop predict check
-```
-Every requirement in `requirements/candidate.yml`, asked of the predicted network, judged by `evaluate.py`. This writes
-`evidence/evidence.json`. Same answer as the PR check: `STALE-CLEARED` FAILs. The verdict and what it was judged on, in one line:
-```
-jq '{status, candidate_sha256, baseline_snapshot_id, predicted_snapshot_id}' evidence/evidence.json
-```
+Same answer as the pull request. Then look at the predicted network the way you looked at the baseline:
+`workshop path --compare predicted` and `workshop data diff`.
 
-Now look at the predicted network the way you looked at the baseline:
-```
-workshop path --compare predicted       # the application's path, before and after
-workshop data diff                      # every route the change adds or removes
-```
+## What you just proved
 
-The raw SDK calls behind those steps are in `examples/predict_by_hand.py`, if you want to read or run them bare.
+You built a pipeline that judges a change before anything reaches a router: one stage that checks the file, one that
+checks the network. Its code and tests come from `main`, so a change to the candidate can't weaken them. One gap to know about: GitHub
+runs a pull request's own copy of the workflow file, so a pull request that edits `.github/workflows/` can change the
+check itself. At work, make `.github/` need a named reviewer (a `CODEOWNERS` file plus **Require review from Code
+Owners** in the ruleset).
 
-### Discuss (with your neighbor, if there's time)
+**Behind?** Do Part 2 (or just step 6's `cp`, then step 7), skip the rest, and go to exercise 3.
 
-Why do the code and requirements come from `main` and not from the PR? What would a PR author gain if they didn't?
+**Next:** [3 · A change that looks safe](03-break-it.md).
 
-### What you just proved
+<details><summary>Finished early?</summary>
 
-A change went from a branch to a verdict without anyone reading router configs by hand, and nothing was deployed. The verdict was a failing `STALE-CLEARED`, which means "not done yet", not "broken". The gate doesn't care which: only PASS gets through.
-
-**Behind?** This exercise can be skipped: exercise 3 needs only your baseline. Go straight there. You can read the
-workflow later. If you skip it, ignore the later mentions of `retire-one`: you won't have that PR, and nothing needs it.
-
-## Finished early?
-
-- **Write your own behavioral test.** r1's ACL blocks HTTPS (TCP 8443) too, but no test says it must stay blocked.
-  Copy the requirements and add one:
-  ```
-  cp requirements/candidate.yml requirements/mine.yml
-  ```
+- **Write your own test.** r1's ACL blocks HTTPS (8443) too, but nothing says it must stay blocked. Copy
+  `requirements/candidate.yml` to `requirements/mine.yml`, add one, and run the predict steps with
+  `--requirements requirements/mine.yml` (on `changeset` and `check`):
   ```yaml
     - id: HTTPS-DENY
       kind: flow
@@ -185,49 +249,12 @@ workflow later. If you skip it, ignore the later mentions of `retire-one`: you w
       title: HTTPS stays blocked at r1
       why: Only the application port may cross r1.
   ```
-  Then the predict steps with your file: `workshop predict changeset --requirements requirements/mine.yml`, then `run` and `check --requirements requirements/mine.yml`. Your test runs against the predicted network like the
-  others. (The PR check keeps using `main`'s requirements, which is the point of discussion above.)
-- **Try to cheat the gate.** On a scratch branch, change your candidate *and* delete `APP-EXISTING` from
-  `requirements/candidate.yml`, then open a PR. The check ends in ERROR before Forward is asked anything. Then look at the
-  job itself: `gh run list --workflow forward-predict.yml -L 3`, `gh run view <id> --log | grep -A6 "Take only the candidate"`,
-  and the artifact deploy will use later: `gh run download <id> -n forward-predict-evidence -D /tmp/ev && jq .git /tmp/ev/evidence.json`.
-  Close the PR when you're done.
-- `workshop explain` on this prediction: Forward AI's plain-language summary of what the change alters and affects.
-- **The rest of the code behind the check.** The workflow calls these:
-  - `src/workshop/predict.py`: the gate, step by step. The candidate must be in scope; the baseline must be this lab's,
-    and unchanged; the baseline tests must pass; then predict, and judge the **predicted** network.
-  - `src/workshop/forward.py`: Forward Predict through the Python SDK. `change_sets.create` against your baseline
-    snapshot, `set_commands("r4", …)` with the exact candidate lines, `commit`, then `predict` (Forward builds the
-    network that *would* result, as a new snapshot), `wait_until_processed`, then path searches and NQE queries against it.
-  - `src/workshop/evaluate.py`: the judge. Forward answers questions; this file decides what the answers mean against
-    `requirements/*.yml`. Forward never sees your YAML.
-  - `src/workshop/evidence.py`: the evidence manifest. What was predicted, against which baseline, with which result.
-    It's kept as the check's artifact, and deploy insists on it later.
-  - Open the check's log on GitHub and you see the three steps run.
-- <details><summary>Open the box: the evidence (optional)</summary>
+- **Try to cheat the gate.** On a scratch branch, change the candidate *and* delete `APP-EXISTING` from
+  `requirements/candidate.yml`, then open a pull request. `forward/predict` ends in ERROR before Forward is asked
+  anything. Close it when you're done.
+- **The code behind the check:** `src/workshop/predict.py` (the gate, step by step), `forward.py` (the SDK calls),
+  `evaluate.py` (the judge: Forward answers, this decides), `evidence.py` (what deploy trusts). `examples/predict_by_hand.py`
+  is the same thing as bare SDK calls, and `examples/gitlab-ci.yml` is this pipeline for GitLab.
+</details>
 
-  The verdict is a file, and everything after this step trusts it. Read it:
-  ```
-  jq '{status, candidate_sha256, baseline_snapshot_id, change_set_id, predicted_snapshot_id}' evidence/evidence.json
-  jq '.results[] | {id, status, observed}' evidence/evidence.json
-  ```
-
-  **The exact bytes.** The hash is taken over the candidate *after* comments and indentation are removed, because those are
-  the bytes Forward predicted and NAPALM will send. That's why `sha256sum candidate/r4-bgp.eos` gives a different value:
-  ```
-  python -c "from workshop import candidate as c; x = c.load('candidate/r4-bgp.eos'); print(x.sha256[:7]); print(x.text)"
-  ```
-
-  **What Forward was actually asked.** Every SDK call and Forward's raw answer are saved next to the evidence:
-  ```
-  P=$(jq -r .predicted_snapshot_id evidence/evidence.json)
-  jq '.calls[] | {call, request}' evidence/forward-$P.json
-  ```
-  Each flow requirement is a `path_search.get_paths` from the client to the service on one port. Each route or
-  hygiene requirement is an `nqe.query`. Find `MGMT-DENY` and look at the path's hops: "blocked" means a hop on r1
-  says the `CLIENT-IN` ACL denied it, not just "no path".
-  </details>
-
-## Go deeper
-
-GitHub's [status checks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/about-status-checks) and [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) are what make `forward/predict` a gate; `.github/workflows/forward-predict.yml` is the job. Forward's side: [Predict overview](https://docs.fwd.app/latest/application/predict/overview/). More: [Go deeper](go-deeper.md).
+More: GitHub's [status checks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/about-status-checks) and [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) · Forward's [Predict overview](https://docs.fwd.app/latest/application/predict/overview/) · [Go deeper](go-deeper.md)

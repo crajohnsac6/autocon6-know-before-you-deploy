@@ -56,7 +56,7 @@ quest, or for when something breaks and you want to understand why rather than j
 - **[Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)**:
   how `main` refuses a direct push and a merge without a green check. *Exercises 2 and 4.*
 - **[GitHub Actions](https://docs.github.com/en/actions)**: the runner behind the check. Ours is
-  `.github/workflows/forward-predict.yml`: the three predict steps as three job steps.
+  `.github/workflows/forward-predict.yml`, which you build in exercise 2: `lint`, then the three predict steps as three job steps.
 - **Taking it to another CI:** the gate is a command with exit codes, so any CI can run it.
   [`examples/gitlab-ci.yml`](../../examples/gitlab-ci.yml) is a sketch.
 

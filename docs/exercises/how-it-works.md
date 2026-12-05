@@ -107,9 +107,9 @@ What it doesn't do, honestly:
   head commit. With `--evidence --no-github` it's a local file and deploy trusts what it says.
 
 **The merge rule.** A ruleset on `main` makes the gate binding: changes to the default branch only
-through a pull request, `forward/predict` required, squash merge only, no force-push or deletion, **0 required
+through a pull request, `lint` and `forward/predict` required, squash merge only, no force-push or deletion, **0 required
 approving reviews**, and the status check is not strict (the branch needn't be up to date with main). On your fork you
-add it yourself (the [README](../../README.md) says how); without it nothing stops a red pull request from merging. Admins
+add it yourself ([exercise 2](02-pipeline.md), step 7); without it nothing stops a red pull request from merging. Admins
 can bypass a ruleset, and on your own fork you are the admin, so the rule binds you only as far as you let it.
 
 So in the workshop, "approval" is the person who clicks merge on a green check. In production I'd want more than that.
@@ -178,16 +178,20 @@ changes together, put both in one candidate; to test them in sequence, deploy an
 
 ## j. Copying the workflow
 
-`.github/workflows/forward-predict.yml` in your repository is the part most people will want. The trust boundary:
+`.github/workflows/forward-predict.yml`, the pipeline you built in exercise 2 (`pipeline/forward-predict.yml` is the finished one), is the part most people will want. Its `lint` job takes the same candidate and checks only the file. The `forward/predict` job's trust boundary:
 
 - `on: pull_request` (not `pull_request_target`), and `permissions: contents: read`.
 - It checks out the **base** commit. Code and requirements come from there.
 - It fetches the PR head, fails (exit 2) if the PR changes anything outside `candidate/`, and copies only
   `candidate/r4-bgp.eos` from the head.
 - Every action is pinned to a commit SHA. Dependencies install with `uv sync --frozen` from the base branch's lockfile.
-- The job only runs when the PR's head repo is this repo. **PRs from another fork never run the check**, so they can
-  never merge under the ruleset. That's deliberate: each fork has one person's lab, and someone else's fork wouldn't
+- The job only runs when the PR's head repo is this repo. **PRs from another fork never run `forward/predict`**. GitHub
+  counts a skipped required check as passing, so on a repository that takes outside pull requests, such a PR could
+  merge with only `lint` run (deploy would still refuse it: it needs a successful `forward/predict` run). That's deliberate: each fork has one person's lab, and someone else's fork wouldn't
   have its Forward key anyway. Your own PRs, from a branch on your fork, run as usual. If you take PRs from forks, you'll need a different design for secrets; we didn't build one.
+- GitHub runs a pull request's own copy of the workflow file, so a PR that edits `.github/workflows/` can change the
+  check itself, including the "only `candidate/`" rule. The rule still fails that PR as long as the PR leaves that rule in place;
+  to stop the file being changed, require a code owner's review for `.github/`. We didn't, on a one-person fork.
 - The three predict steps are separate job steps, and the evidence is uploaded as an artifact even when they fail.
 
 [`examples/gitlab-ci.yml`](../../examples/gitlab-ci.yml) is the same three steps for GitLab. It's untested.

@@ -17,7 +17,7 @@ out the live service, two routers away, and it's perfectly valid config. Catchin
 | `lab/` | The netlab topology and the templates that build the four-router diamond |
 | `requirements/`, `nqe/` | The tests: what must stay reachable, what must stay blocked, which path traffic takes |
 | `candidate/`, `intent.md` | The change, and what it's supposed to do |
-| `.github/workflows/forward-predict.yml` | The pull request check: the three predict steps as three job steps |
+| `pipeline/forward-predict.yml` | The finished pull request pipeline (`lint`, then `forward/predict`). You build your own in exercise 2 |
 | `examples/` | A GitLab CI sketch, and the predict and upload steps written out by hand |
 | [`slides/`](slides/README.md) | The slides, readable on GitHub with their speaker notes ([`deck.md`](slides/deck.md) is the reveal.js source) |
 
@@ -33,7 +33,7 @@ out the live service, two routers away, and it's perfectly valid config. Catchin
 3. **Get a Forward lab:** `workshop connect`. It opens a one-click "Forward lab request" issue on this repository; GitHub
    Actions makes you a Forward network and an API key that sees only that network, and replies encrypted so only your
    Codespace can read it. A minute later the key is in your Codespace's `.env` (and, where GitHub allows it, in your
-   fork's `FORWARD_LAB` Actions secret for the pull request check, step 5). The lab is free and lasts 14 days; run it again after that for a
+   fork's `FORWARD_LAB` Actions secret, which the pipeline you build in exercise 2 reads). The lab is free and lasts 14 days; run it again after that for a
    fresh one.
 4. Then:
    ```
@@ -41,15 +41,10 @@ out the live service, two routers away, and it's perfectly valid config. Catchin
    workshop doctor        # fix anything it flags
    workshop up            # netlab builds and configures the lab: 3 to 10 minutes
    ```
-   and follow [`docs/exercises/`](docs/exercises/README.md) (exercise 0's first steps are these). The **Your lab** page
+   then read [Start here](docs/exercises/start-here.md) and follow [`docs/exercises/`](docs/exercises/README.md) (exercise 0's first steps are these). The **Your lab** page
    (port 8765; `workshop status` prints its address) shows where you are and what to run next.
-5. **Before exercise 2, turn on the pull request check.** GitHub keeps a fork's workflows off until you enable them:
-   your fork's **Actions** tab → **I understand my workflows, go ahead and enable them**. The check needs your lab's key
-   as one Actions secret: GitHub usually doesn't let a Codespace set it, and then `workshop connect` prints the link. **Settings →
-   Secrets and variables → Actions → New repository secret**, name `FORWARD_LAB`, and paste the whole of `.env` (open it
-   in the editor, select all, copy). Do it again after `workshop connect --renew`. Then, to make the
-   gate binding, **Settings → Rules → Rulesets → New branch ruleset** on `main`: require a pull request and the
-   `forward/predict` status check. Without the ruleset the check still runs, but nothing stops a red pull request from merging.
+5. Nothing runs on your pull requests yet: in exercise 2 you build the pipeline, turn on Actions, add the
+   `FORWARD_LAB` secret and make the check required. After `workshop connect --renew`, update that secret.
 
 ### On your own machine, with your own Forward
 
@@ -67,9 +62,8 @@ WORKSHOP_LAB_ID=my-lab
 
 then `bash .devcontainer/bootstrap.sh`, `uv run workshop collector`, `uv run workshop doctor`, `uv run workshop up`.
 
-**The pull request gate on your fork:** enable Actions, add the Forward settings above as Actions secrets (each on its
-own, or the five lines as one secret named `FORWARD_LAB`; where both are set, the separate ones win), and add a ruleset on `main` that requires the `forward/predict` check (without
-it, nothing stops a red pull request from merging). Deploying outside a Codespace needs `GITHUB_TOKEN` and
+**The pull request gate on your fork:** exercise 2 builds it. The pipeline reads one Actions secret, `FORWARD_LAB`: the five
+lines above. Deploying outside a Codespace needs `GITHUB_TOKEN` and
 `GITHUB_REPOSITORY` set, or use `--no-github` and a local prediction, as exercise 5 shows.
 
 ## What isn't here

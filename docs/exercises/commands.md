@@ -24,7 +24,8 @@ The workshop calls libraries, not command lines. You can always use the command 
 | **Forward headless collector** | logs in to r1-r4 over SSH, runs show commands, writes one snapshot ZIP | downloaded from your Forward server |
 | **Forward Python SDK** (`forward-sdk`) | uploads snapshots, runs Predict, path search and NQE, asks Forward AI | `src/workshop/forward.py` |
 | **evaluate.py** | compares Forward's answers with the YAML in `requirements/` and gives PASS / FAIL | `src/workshop/evaluate.py` |
-| **Git and GitHub** | the change, the pull request, the forward/predict check (GitPython and GitHub's REST API when the workshop needs them) | `.github/workflows/forward-predict.yml` |
+| **`workshop lint`** | the candidate parses and every line is in scope (`no network` under r4's BGP). No Forward, no settings: the pipeline's first stage | `src/workshop/cli.py` (`_lint`), `src/workshop/candidate.py` |
+| **Git and GitHub** | the change, the pull request, the lint and forward/predict checks (GitPython and GitHub's REST API when the workshop needs them) | `.github/workflows/forward-predict.yml` (you build it in exercise 2) |
 
 Forward **answers questions**; `evaluate.py` **judges** them against your requirements. A person approves the pull
 request. The pieces are kept apart so you can see which one decided what.

@@ -5,6 +5,7 @@ makes, and ends with its evidence and the next step.
     workshop connect                                    get a Forward lab of your own (in a Codespace on your fork)
     workshop up                                          netlab builds and configures the lab
     workshop baseline collect | upload | wait | check    Forward gets a model of the network, then the requirements are checked
+    workshop lint                                        the change parses and stays in scope (no Forward: the pipeline's first stage)
     workshop predict changeset | run | check             (the PR check runs these three) predict a change and judge it
     workshop predict history                             every prediction you finished, and what each attempt moved
     workshop deploy gates | render | apply | readback    send exactly what was predicted, with NAPALM
@@ -218,6 +219,8 @@ def build_parser() -> argparse.ArgumentParser:
     lk.add_argument("state", choices=["down", "up"])
     sub.add_parser("mcp", help="let GitHub Copilot (agent mode) use Forward's read-only MCP tools on this lab's network (run at Codespace start)")
     sub.add_parser("probe", help="test the real flows from the client (8080, 8443, 2222) right now")
+    ln = sub.add_parser("lint", help="the change's own check, no Forward: is candidate/r4-bgp.eos valid and in scope?")
+    ln.add_argument("--candidate", default=None, help="the candidate file (default: candidate/r4-bgp.eos)")
     sub.add_parser("version", help="print versions")
     sub.add_parser("yolo")  # no help text, so it is not listed: a joke that teaches the gate, and it always refuses
     return parser
@@ -229,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "version":
         return _version()
+    if args.command == "lint":  # before settings load: the pipeline's first stage runs with no Forward settings at all
+        return _lint(args)
     if args.command == "yolo":
         for line in report_.yolo_lines():
             log(line)
@@ -1262,6 +1267,29 @@ def _collector(settings: config.Settings, args) -> int:
         path = collect.ensure(settings, fwd, log)
     log(f"collector: {path}")
     return 0
+
+
+def _lint(args) -> int:
+    """The pipeline's first stage, the kind of check most pipelines stop at: the file parses and stays in scope. It knows
+    nothing about the network, which is the point exercise 3 makes: the change that takes the service down passes it."""
+    from workshop import candidate
+
+    try:
+        path = Path(args.candidate) if args.candidate else config.repo_root() / "candidate" / "r4-bgp.eos"
+    except config.SettingsError as exc:
+        log(f"workshop lint: {exc}")
+        return EXIT["ERROR"]
+    log(f"→ candidate.load({path}): parse the file, check every line is in scope")
+    try:
+        cand = candidate.load(path)
+    except (candidate.CandidateError, OSError) as exc:
+        log(f"lint: FAIL -- {exc}")
+        return EXIT["FAIL"]
+    for line in cand.lines:
+        log(f"  {line}")
+    log(f"lint: PASS -- {len(cand.changes)} change line(s) for {cand.device}, valid and in scope (sha256 {cand.sha256[:7]}).")
+    log("  That is all lint can say: it doesn't know what the network will do with these lines. Predict does.")
+    return EXIT["PASS"]
 
 
 def _probe(settings: config.Settings, args) -> int:

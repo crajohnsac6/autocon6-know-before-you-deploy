@@ -42,6 +42,6 @@ The point of the workshop is the **Observability → Orchestrator** hand-off. Mo
 | Intent | `intent.md`, `requirements/`, `candidate/`, `nqe/` |
 | Collector | `src/workshop/collect.py`, `src/workshop/baseline.py`, `src/workshop/lab.py` (probe) |
 | Observability | `src/workshop/predict.py`, `src/workshop/evaluate.py`, `src/workshop/forward.py` |
-| Orchestrator | `template/.github/workflows/forward-predict.yml`, `src/workshop/cli.py`, `src/workshop/agent.py` |
+| Orchestrator | `template/pipeline/forward-predict.yml` (built by attendees in exercise 2), `src/workshop/cli.py`, `src/workshop/agent.py` |
 | Executor | `src/workshop/executor.py`, `src/workshop/deploy.py`, `src/workshop/restore.py` |
 | Presentation | `src/workshop/ui.py`, `src/workshop/ui_assets/`, `docs/exercises/` |

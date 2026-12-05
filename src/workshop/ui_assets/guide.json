@@ -562,7 +562,7 @@
      "label": "Merge when green",
      "levels": [
       "Only a green check can merge.",
-      "With the ruleset on main (README, step 5), forward/predict must pass before a merge. Merging is the human approval, and it is bound to the exact candidate bytes: a later edit would not be deployed under it.",
+      "With the ruleset on main (exercise 2), lint and forward/predict must pass before a merge. Merging is the human approval, and it is bound to the exact candidate bytes: a later edit would not be deployed under it.",
       "Squash and Merge on GitHub, then bring main up to date: `git switch main` and pull. Deploy needs the merged pull request's number."
      ],
      "hints": [

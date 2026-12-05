@@ -1,8 +1,8 @@
 # UNTESTED EXAMPLE. Nobody has run this. It's the three predict steps from
-# .github/workflows/forward-predict.yml (this repository's workflow), written for GitLab CI, to show the shape.
+# pipeline/forward-predict.yml (the pipeline exercise 2 builds), written for GitLab CI, to show the shape.
 #
-# One real difference from the GitHub workflow: a GitLab merge request pipeline runs the MR's own copy of
-# this file. The `git checkout` below takes the code and requirements from the target branch, but the MR
+# Same caveat as the GitHub workflow: a GitLab merge request pipeline runs the MR's own copy of
+# this file (GitHub's pull_request runs the PR's copy too). The `git checkout` below takes the code and requirements from the target branch, but the MR
 # can still edit this job. If that matters to you (it should), keep the pipeline definition somewhere the
 # MR can't change, such as a CI/CD configuration file in another project. Not tested here either.
 #

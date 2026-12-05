@@ -74,7 +74,7 @@ def load(start: Path | None = None) -> Settings:
         what = "missing settings: " + ", ".join(missing)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             raise SettingsError(what + f"\nThis repository needs one Actions secret, {LAB_SECRET}: the whole .env that `workshop connect` "
-                                "wrote in your Codespace (Settings > Secrets and variables > Actions > New repository secret; README step 5).")
+                                "wrote in your Codespace (Settings > Secrets and variables > Actions > New repository secret; exercise 2).")
         if os.environ.get("CODESPACES") == "true":
             raise SettingsError(what + "\nNo Forward lab here yet. Run `workshop connect`: it gets you one of your own (free, 14 days).")
         raise SettingsError(what + " (in a Codespace: `workshop connect`; on your own machine: .env, see README.md)")

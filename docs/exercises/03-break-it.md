@@ -1,29 +1,19 @@
 # 3 · A change that looks safe
 
-*About 45 minutes. Goal: watch the pipeline stop a regression that is perfectly valid configuration, then find
-exactly why.*
+**Goal:** watch the pipeline stop a change that is perfectly valid config, then find the line that caused it.
+*About 40 minutes.*
 
-**Framework map.** The change is **Intent**; **Observability** is what catches it. The check going red is the Observability to Orchestrator hand-off: the pipeline refuses to continue on anything but PASS. See [the framework map](framework.md).
+**Why this matters.** This is the failure the whole workshop is about. The change is three lines on r4, valid EOS, and
+it looks right in review. It also cuts the service off. The damage lands on r2, r3 and r1, two hops from the line you
+changed. Lint passes it, and a reviewer reading r4's diff has no reason to stop it.
 
-**Why this matters.** This is the failure the whole workshop is about: a change that is valid, three lines long and looks right in review, and it cuts off the service. The line you change is on r4. The damage lands on r2 and r3 next to it, and on r1 two hops away, where the client's traffic enters. A syntax check passes it, and a reviewer reading r4's diff has no reason to stop it. Here nothing reaches a router, so the only cost is a red check.
+## Make the change (10 min)
 
-## Core
+All three of r4's `network` statements look alike. Retire all of them.
 
-### Finish the job the tempting way (10 min)
-
-In r4's configuration, all three `network` statements look alike. Retire **all** of them:
-
-1. **Start from `main`.** Your new branch must start from `main`, not from `retire-one`. Click the branch name at the
-   bottom-left and pick `main` first. Then click it again → **Create new branch…** → `retire-all`.
-   Using the lab page instead? Switch to `main` first all the same. **Open pull request** makes a fresh branch only when
-   you're on `main`; on any other branch it adds your commit to that branch (and its PR).
-2. **Edit** `candidate/r4-bgp.eos`. Under `address-family ipv4`, add three lines:
-   ```
-         no network 10.20.20.0/24
-         no network 10.20.30.0/24
-         no network 10.20.40.0/24
-   ```
-   Save. The end of the file now reads:
+1. **Start from `main`:** click the branch name at the bottom-left, pick `main`, then click it again → **Create new
+   branch…** → `retire-all`.
+2. **Edit** `candidate/r4-bgp.eos` so it ends like this, then save:
    ```
    router bgp 65004
       address-family ipv4
@@ -31,8 +21,7 @@ In r4's configuration, all three `network` statements look alike. Retire **all**
          no network 10.20.30.0/24
          no network 10.20.40.0/24
    ```
-3. **Source Control:** message `Retire r4's network statements`, then **Commit** and **Publish Branch**.
-4. **GitHub Pull Requests:** **Create Pull Request** from `retire-all` into `main`.
+3. **Commit** (`Retire r4's network statements`), **Publish Branch**, and **Create Pull Request** into `main`.
 
 <details><summary>Or in the terminal</summary>
 
@@ -43,117 +32,65 @@ git commit -am "Retire r4's network statements" && git push -u origin HEAD && gh
 ```
 </details>
 
-It's valid EOS and a three-line diff. A syntax check or a linter would pass it.
+## Watch it fail, before anything is deployed (5 min)
 
-### Watch it fail, before deploy (5 min)
+On the pull request:
 
-The **forward/predict** check goes red. This time it's not "not done yet": `APP-EXISTING`, `ROUTE-SERVICE` and
-`PATH-SERVICE` fail. The line you changed is on r4, but the damage lands on r1, where the client's traffic enters.
+- **lint: PASS.** Valid, in scope. If lint were your only stage, this would merge.
+- **forward/predict: FAIL.** `APP-EXISTING`, `ROUTE-SERVICE` and `PATH-SERVICE` fail. The client can't reach the service.
 
-Now scroll down the pull request's **Conversation**: the check posted a **Change analysis** there, Forward's Predict results
-as the change package a reviewer would read before approving. It opens with **the change request**: *why* (Forward's
-own finding on your baseline: the two stale prefixes), *the risks already identified* (Forward traces every host to the
-service through r4, so one wrong line on r4 cuts them all off; TCP 2222 must stay blocked), *the exact config*, and
-*when* it would go in. You knew the risk before you wrote a line, and so does the reviewer. Then every requirement before and after; the routing
-diff (which router lost which route); **every host in the lab** traced to the service, before and after (the blast radius:
-five hosts, one line on r4); your intent checks as Forward judged them on the prediction (APP-EXISTING and PATH-SERVICE
-fail); Forward's other checks; everything else Predict compared; and Forward AI's reading, marked as
-advice. Every section says where in Forward it came from. Push a fix and the same comment updates.
+Scroll down the pull request's **Conversation**: the check posted a **Change analysis**, the change package a reviewer
+reads before approving. It has every requirement before and after, which router loses which route, every host in the lab
+traced to the service before and after, and what Forward's own checks say.
 
-Your routers weren't touched. `workshop probe` sends real packets on the real network, not Forward's model:
-```
-workshop probe      # 8080 is still open
-```
+Your routers weren't touched. `workshop probe` sends real packets: 8080 is still open.
 
-### See the data behind the red check (5 min)
+## Find out why (15 min)
 
-A red check says a requirement failed. Forward can also show you **what the change did to the routing tables**, as data, without anyone opening Forward:
-
-- On the **Your lab** page, the **Predict** step has a **What Forward says** panel: a sentence, then a table of the routes that would change.
-- Or in the terminal. First run the three predict steps on this branch, so your Codespace has this change's
-  prediction (the PR check's prediction lives on GitHub):
-  ```
-  workshop predict changeset
-  workshop predict run
-  workshop predict check
-  workshop data diff
-  ```
-  You should see something like "3 routes removed on r1, r2, r3 for 10.20.20.0/24". Look at the **before** column: those are the routes r1 uses to reach the service today. The change is on r4, and the damage is on three routers.
-- Narrow it: `workshop data diff --device r1`, or `workshop data routes --prefix 10.20.20.0/24` for the baseline's view. Add `--json` for exactly what Forward returned.
-
-### Follow the packet (5 min)
-
-After the local predict steps for this change, trace the application on both networks and compare:
-```
-workshop path --compare predicted
-```
-The baseline table shows r1 → r2 → r4 with the route each router used. The predicted one stops early, and **What changed**
-names the router whose route disappeared and what it uses instead. Then try `workshop path --snapshot predicted --port 2222`:
-is the management port still blocked when the service is gone?
-
-### Investigate (15 min)
-
-Work out what changed and why, in this order:
-
-1. **The check summary** (PR → **Details** next to forward/predict → **Summary**): which tests fail, and what Forward
-   observed on the predicted network. If you have a `retire-one` PR, compare: what's different?
-2. **`workshop data diff`** (you ran it above): which routes disappear, and on which routers.
-3. **The question.** Why does removing a `network` statement on r4 take a route away from r2, r3 and r1 (two hops
-   away)? Which of the three statements carried the service, and how could you have known before writing the change?
+1. **Which routes disappear?** Run the predict steps on this branch, then the diff:
+   ```
+   workshop predict changeset
+   workshop predict run
+   workshop predict check
+   workshop data diff
+   ```
+   Something like "3 routes removed on r1, r2, r3 for 10.20.20.0/24". The change is on r4. The damage is on three
+   other routers.
+2. **Follow the packet:** `workshop path --compare predicted`. The baseline goes r1 → r2 → r4; the prediction stops at
+   r1, which has no route left.
+3. **The question:** why does removing a `network` statement on r4 take a route away from r1? Which of the three
+   statements carried the service, and how could you have known before writing the change?
 
 <details><summary>Answer</summary>
 
 `network 10.20.20.0/24` carried the service. It's the one statement with a connected route behind it (the subnet on
 r4's service-facing interface), so it's the only one r4 actually advertised. Retire it and r4 stops telling r2 and r3
-about the service; they stop telling r1; r1 has no route left. You could have known from exercise 1: the NQE query
+about the service, they stop telling r1, and r1 has no route left. You could have known from exercise 1: the NQE query
 listed only `10.20.30.0/24` and `10.20.40.0/24` as stale, and `workshop data routes --prefix 10.20.20.0/24` showed r4
 with it connected.
 </details>
 
-The **Your lab** tab shows the same thing once the local predict steps have run: the service path in red, r1 with no
-route to `10.20.20.0/24`, and which advertisements the change retires.
+## What you just proved
 
-### Optional: what does Forward AI say?
+A valid change that takes the service down was caught in a pull request, by a test someone wrote down, and you can point
+at the line that caused it. Lint couldn't: it checks the file, not the network.
 
-The **forward/advice** check on your PR is Forward AI's Reviewer: what the change alters and what it would affect.
-`workshop explain` adds the Troubleshooter's answer. Did it get everything right? Asked with no context, a chat may
-blame the router where traffic drops rather than the change that caused it:
-```
-workshop ask --prompt predicted-why-broken
-workshop ask --prompt predicted-r1-routes
-```
-The requirements, evaluated on the predicted network, are the judge. An AI answer is advice.
+**At work:** think of the last change you approved because the diff looked fine. This is the question the diff can't answer.
 
-### What you just proved
+**Behind?** Make the change, open the pull request, see it go red, read the answer above.
 
-A real class of mistake was caught in a pull request, before deploy, by a test someone wrote down, and you can point at the line that caused it.
+**Next:** [4 · Fix it](04-fix-it.md).
 
-**At work:** think of the last change you approved because the diff looked fine. A check like this asks the question the diff can't.
+<details><summary>Finished early?</summary>
 
-**Behind?** Make the change, open the PR, see it go red, and read the check's summary and the answer above. Skip Forward AI.
+- **Why one query isn't enough.** `STALE-CLEARED` *passes* on this change: no stale advertisements are left, because no
+  advertisements are left. If the hygiene query were your only test, this would have merged. The behavior tests caught it.
+- **Predict them all.** `workshop matrix` predicts four ways of retiring r4's statements (about two minutes). Guess first
+  which rows pass everything, then compare. Only one row is green: why isn't "retire everything" it?
+- **Ask Forward AI:** the **forward/advice** check on the pull request is its review, if you added that job.
+  `workshop ask --prompt predicted-why-broken` asks why. Asked with no context, it may blame the router where traffic
+  drops rather than the change that caused it. The requirements decide; AI advises.
+- How the requirements decide, exactly: [How it works](how-it-works.md).
+</details>
 
-## Finished early?
-
-- **How the requirements decide**, exactly (and how a check can pass for the wrong reason): [How it works, §c](how-it-works.md).
-- **Predict them all.** `workshop matrix` predicts four ways of retiring r4's statements (about two minutes) and
-  prints a grid of which tests each one passes. *Before you run it,* write down which rows you expect to pass
-  everything. Then compare. Add `--all` for all seven combinations. Only one row is fully green: why is "retire
-  everything" not it, even though it clears every stale advertisement?
-- Another "looks safe" change: retire only `10.20.20.0/24`, the one statement that *isn't* stale. Guess which tests
-  fail, then check with the predict steps.
-- `cat evidence/evidence.json` for the failed prediction: find the predicted snapshot id and the change set.
-- **Why one query isn't enough.** Run the hygiene query yourself on the *predicted* network of this bad change:
-  ```
-  P=$(jq -r .predicted_snapshot_id evidence/evidence.json)
-  python -c "
-  import os; from forward_sdk import ForwardClient
-  c = ForwardClient.from_env(network_id=os.environ['FORWARD_NETWORK_ID'])
-  print(list(c.nqe.query(open('nqe/stale_bgp_advertisements.nqe').read(), snapshot_id='$P')))"
-  ```
-  Zero rows: no stale advertisements left, so `STALE-CLEARED` passes. If that query were your only check, this change
-  would have been approved and the service would be down. The behavioral tests (`APP-EXISTING`, `PATH-SERVICE`) are what
-  caught it.
-
-## Go deeper
-
-"Routes removed" comes from Forward's [snapshot diffs](https://docs.fwd.app/latest/application/diffs/); [reviewing Predict results](https://docs.fwd.app/latest/application/predict/reviewing-results/) is the product's view of the same answer. And [a time the model was wrong](how-it-works.md#b-a-time-the-model-was-wrong), so you know what Predict can miss. More: [Go deeper](go-deeper.md).
+More: Forward's [snapshot diffs](https://docs.fwd.app/latest/application/diffs/) · [a time the model was wrong](how-it-works.md#b-a-time-the-model-was-wrong) · [Go deeper](go-deeper.md)
