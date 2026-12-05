@@ -53,7 +53,6 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       FORWARD_LAB: ${{ secrets.FORWARD_LAB }}   # your lab's .env from workshop connect, as one Actions secret
-      WORKSHOP_STATE_DIR: ${{ runner.temp }}/workshop-state
     steps:
       - name: Check out the base branch (code and requirements come from here)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
